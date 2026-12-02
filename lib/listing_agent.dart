@@ -2,33 +2,51 @@ import 'package:a2ui_core/a2ui_core.dart';
 
 typedef Json = Map<String, Object?>;
 
-const listingSurface = 'listing';
-const applySelectionEvent = 'apply_listing_selection';
+const listingSurface = 'handover';
+const confirmHandoverEvent = 'confirm_handover';
 
-enum ListingRequest {
-  outerwear('上着だけ先に売りたい', '上着を先頭に並べました。'),
-  size110('110cmの服をまとめたい', '110cmの服を選びました。白いTシャツは記名の有無を確認してください。'),
-  withoutName('名前が写る服は外したい', '記名の確認が必要な白いTシャツを外しました。');
+/// デモ用の譲渡品（棚1点）。写真はプレースホルダー画像です。
+enum TransferItem {
+  shelf('item_shelf', '木製の棚', 'assets/shelf.jpg');
 
-  const ListingRequest(this.label, this.status);
+  const TransferItem(this.id, this.name, this.asset);
+  final String id;
+  final String name;
+  final String asset;
+}
+
+enum HandoverScenario {
+  bicycle('自転車で運べるかな', '自転車での搬入条件を整理しました。'),
+  disassembly('分解して運びたい', '分解の可否を確認しました。');
+
+  const HandoverScenario(this.label, this.status);
   final String label;
   final String status;
 }
 
-enum Garment {
-  hoodie('photo_101', '青いジップパーカー', 110, 'hoodie'),
-  shirt('photo_102', '白いTシャツ', 110, 'shirt'),
-  sweatshirt('photo_103', 'オリーブのスウェット', 120, 'sweatshirt');
+class HandoverDraft {
+  HandoverDraft({
+    required this.item,
+    required this.canDisassemble,
+    required this.longestPartCm,
+    required this.handoverMethod,
+  });
 
-  const Garment(this.id, this.name, this.size, this.assetName);
-  final String id;
-  final String name;
-  final int size;
-  final String assetName;
+  final TransferItem item;
+  final bool canDisassemble;
+  final int longestPartCm;
+  final String handoverMethod;
 
-  String get label => '$name（${size}cm）';
-  String get asset => 'assets/$assetName.png';
-  bool get needsNameReview => this == shirt;
+  factory HandoverDraft.initial() => HandoverDraft(
+    item: TransferItem.shelf,
+    canDisassemble: false,
+    longestPartCm: 0,
+    handoverMethod: '未確認（下の欄で相談してください）',
+  );
+
+  String get disassembleLabel => canDisassemble ? '可' : '未確認';
+  String get longestPartLabel =>
+      longestPartCm > 0 ? '${longestPartCm}cm' : '未確認';
 }
 
 Json _message(String type, Json payload) => {
@@ -38,17 +56,16 @@ Json _message(String type, Json payload) => {
 
 Json _path(String path) => {'@path': path};
 
-List<Json> listingProposal(ListingRequest request) {
-  final selected = switch (request) {
-    ListingRequest.outerwear => [Garment.hoodie, Garment.sweatshirt],
-    ListingRequest.size110 => [Garment.hoodie, Garment.shirt],
-    ListingRequest.withoutName => [Garment.hoodie, Garment.sweatshirt],
-  };
-  final ordered = [
-    ...selected,
-    ...Garment.values.where((item) => !selected.contains(item)),
-  ];
-  final showNameReview = request != ListingRequest.outerwear;
+List<Json> handoverProposal(
+  HandoverScenario scenario, {
+  required bool canDisassemble,
+  required int longestPartCm,
+  required String handoverMethod,
+}) {
+  const item = TransferItem.shelf;
+  final disassembleText = canDisassemble ? '可（ボルト留め）' : '不可';
+  final longestText = '${longestPartCm}cm（棚板）';
+  final bicycle = scenario == HandoverScenario.bicycle;
   return [
     _message('createSurface', {'catalogId': BasicCatalog.v1_0Id}),
     _message('updateComponents', {
@@ -57,25 +74,33 @@ List<Json> listingProposal(ListingRequest request) {
           'id': 'root',
           'component': 'Column',
           'children': [
+            if (bicycle) 'longest',
+            'disassemble',
+            if (!bicycle) 'longest',
+            'handover',
+            if (bicycle) 'transport_note',
             'status',
-            ...ordered.map((item) => item.id),
-            if (showNameReview) 'name_review',
             'apply',
           ],
         },
-        {'id': 'status', 'component': 'Text', 'text': _path('/status')},
-        for (final item in ordered)
+        {
+          'id': 'status',
+          'component': 'Text',
+          'variant': 'caption',
+          'text': _path('/status'),
+        },
+        {
+          'id': 'disassemble',
+          'component': 'Text',
+          'text': _path('/disassemble'),
+        },
+        {'id': 'longest', 'component': 'Text', 'text': _path('/longest_cm')},
+        {'id': 'handover', 'component': 'Text', 'text': _path('/handover')},
+        if (bicycle)
           {
-            'id': item.id,
-            'component': 'CheckBox',
-            'label': item.label,
-            'value': _path('/selected/${item.id}'),
-          },
-        if (showNameReview)
-          {
-            'id': 'name_review',
+            'id': 'transport_note',
             'component': 'Text',
-            'text': '白いTシャツを含める場合は、写真に名前が写っていないか確認してください。',
+            'text': '運ぶ前に、荷台に収まるかと固定方法を確認してください。',
           },
         {
           'id': 'apply',
@@ -84,30 +109,86 @@ List<Json> listingProposal(ListingRequest request) {
           'variant': 'primary',
           'action': {
             'event': {
-              'name': applySelectionEvent,
+              'name': confirmHandoverEvent,
               'context': {
-                for (final item in Garment.values)
-                  item.id: _path('/selected/${item.id}'),
+                item.id: true,
+                'can_disassemble': _path('/can_disassemble'),
+                'longest_cm': _path('/longest_cm_value'),
+                'handover_method': _path('/handover_method'),
               },
             },
           },
         },
-        {'id': 'apply_label', 'component': 'Text', 'text': 'この内容を出品に反映'},
+        {'id': 'apply_label', 'component': 'Text', 'text': '受け渡し内容を確認'},
       ],
     }),
     _message('updateDataModel', {
       'value': {
-        'status': request.status,
-        'selected': {
-          for (final item in Garment.values) item.id: selected.contains(item),
-        },
+        'status': scenario.status,
+        'disassemble': '分解の可否：$disassembleText',
+        'longest_cm': '一番長い部材：$longestText',
+        'handover': '受け渡し方法：$handoverMethod',
+        'handover_method': handoverMethod,
+        'can_disassemble': canDisassemble,
+        'longest_cm_value': longestPartCm,
+        'selected': {item.id: true},
       },
     }),
   ];
 }
 
-Json listingStatus(String status) =>
+Json handoverStatus(String status) =>
     _message('updateDataModel', {'path': '/status', 'value': status});
+
+class ParsedAssistantPlan {
+  const ParsedAssistantPlan({
+    required this.request,
+    required this.canDisassemble,
+    required this.longestPartCm,
+    required this.handoverMethod,
+  });
+
+  final HandoverScenario request;
+  final bool canDisassemble;
+  final int longestPartCm;
+  final String handoverMethod;
+}
+
+ParsedAssistantPlan? parseAssistantPlan(String text) {
+  final query = text.trim();
+  if (query.isEmpty) return null;
+
+  final scenario = matchHandoverScenario(query);
+  if (scenario == null) return null;
+
+  return switch (scenario) {
+    HandoverScenario.bicycle => const ParsedAssistantPlan(
+      request: HandoverScenario.bicycle,
+      canDisassemble: true,
+      longestPartCm: 120,
+      handoverMethod: '自転車後部に分解して積載（近所で受け渡し）',
+    ),
+    HandoverScenario.disassembly => const ParsedAssistantPlan(
+      request: HandoverScenario.disassembly,
+      canDisassemble: true,
+      longestPartCm: 120,
+      handoverMethod: '分解して玄関前で受け渡し',
+    ),
+  };
+}
+
+HandoverScenario? matchHandoverScenario(String text) {
+  final query = text.trim();
+  if (query.isEmpty) return null;
+  for (final scenario in HandoverScenario.values) {
+    if (query == scenario.label) return scenario;
+  }
+  if (query.contains('自転車') || query.contains('運べ') || query.contains('搬入')) {
+    return HandoverScenario.bicycle;
+  }
+  if (query.contains('分解')) return HandoverScenario.disassembly;
+  return null;
+}
 
 Json deleteListingSurface() => _message('deleteSurface', {});
 

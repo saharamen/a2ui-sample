@@ -1,0 +1,27 @@
+---
+description: lib 配下の Dart を編集したら Dart MCP で hot reload / hot restart する。
+globs: lib/**/*.dart
+alwaysApply: false
+---
+
+# Flutter Hot Reload（a2ui-sample）
+
+`lib/**/*.dart` を編集したら、バックグラウンドで iOS シミュレータ向け `flutter run` が動いている前提で次を行う。
+
+1. **スキップ**
+   - `lib/` 外の変更
+   - コメント・ドキュメント・空白のみの変更
+
+2. **接続**
+   - `dtd` で `listDtdUris` → `connect`（ワークスペースが `a2ui-sample` の DTD）
+   - 複数アプリがあるときは `a2ui_sample` / iPhone シミュレータの `appUri` を使う
+   - セッション情報は `.dart_tool/flutter_dev_session.json` も参照可
+
+3. **反映**
+   - UI・メソッドの変更: `hot_reload`（`clearRuntimeErrors: true` 推奨）
+   - `initState` / `main` / グローバル定数など: `hot_restart`
+   - MCP が使えないとき: `tool/hot_reload.dart` を実行
+
+4. **失敗時**
+   - セッションがない → `tool/launch_ios.sh` で起動
+   - 解析エラー → `analyze_files` で確認

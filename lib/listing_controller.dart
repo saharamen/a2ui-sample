@@ -5,16 +5,8 @@ import 'package:flutter/foundation.dart';
 
 import 'listing_agent.dart';
 
-class ListingDraft {
-  ListingDraft(List<Garment> items, {required this.price})
-    : items = List.unmodifiable(items);
-
-  final List<Garment> items;
-  final int price;
-}
-
 class ListingController extends ChangeNotifier {
-  ListingController() {
+  ListingController({this.onReview}) {
     _processor = MessageProcessor<ComponentImplementation>(
       catalogs: [basicCatalog()],
       validationConfig: ValidationConfig.strict,
@@ -29,9 +21,11 @@ class ListingController extends ChangeNotifier {
     _processor.model.onSurfaceDeleted.subscribe((_) => _surface = null);
   }
 
+  final ValueChanged<HandoverDraft>? onReview;
+
   late final MessageProcessor<ComponentImplementation> _processor;
   SurfaceModel<ComponentImplementation>? _surface;
-  ListingDraft? _draft;
+  HandoverDraft? _draft;
   bool _published = false;
   List<Json> _inbound = const [];
   Json? _outbound;
@@ -39,21 +33,18 @@ class ListingController extends ChangeNotifier {
   String? _rendererError;
 
   SurfaceModel<ComponentImplementation>? get surface => _surface;
-  ListingDraft? get draft => _draft;
+  HandoverDraft? get draft => _draft;
   bool get published => _published;
   List<Json> get inbound => _inbound;
   Json? get outbound => _outbound;
   String? get feedback => _feedback;
   String? get rendererError => _rendererError;
 
-  void request(ListingRequest request) {
+  HandoverDraft get initialPreview => HandoverDraft.initial();
+
+  void request(HandoverScenario scenario) {
     if (_published) return;
-    _feedback = null;
-    _outbound = null;
-    _receive([
-      if (_surface != null) deleteListingSurface(),
-      ...listingProposal(request),
-    ]);
+    _applyAgentPlan(parseAssistantPlan(scenario.label)!);
   }
 
   void handleAction(Json message) {
@@ -63,66 +54,91 @@ class ListingController extends ChangeNotifier {
         _surface == null ||
         message['version'] != '1.0' ||
         action is! Map ||
-        action['name'] != applySelectionEvent ||
+        action['name'] != confirmHandoverEvent ||
         action['surfaceId'] != _surface!.id) {
       _rejectAction();
       return;
     }
     final context = action['context'];
+    final item = TransferItem.shelf;
     if (context is! Map ||
-        context.length != Garment.values.length ||
-        Garment.values.any((item) => context[item.id] is! bool)) {
+        context[item.id] != true ||
+        context['can_disassemble'] is! bool ||
+        context['longest_cm'] is! int ||
+        context['handover_method'] is! String ||
+        (context['handover_method'] as String).trim().isEmpty) {
       _rejectAction();
       return;
     }
-    final items = Garment.values
-        .where((item) => context[item.id] == true)
-        .toList();
-    _draft = items.isEmpty
-        ? null
-        : ListingDraft(items, price: _draft?.price ?? items.length * 600);
+    if (context['longest_cm'] as int < 1) {
+      _rejectAction();
+      return;
+    }
+    final draft = HandoverDraft(
+      item: item,
+      canDisassemble: context['can_disassemble'] as bool,
+      longestPartCm: context['longest_cm'] as int,
+      handoverMethod: context['handover_method'] as String,
+    );
+    _draft = draft;
     _feedback = null;
+    notifyListeners();
+    onReview?.call(draft);
+  }
+
+  void _rejectAction() {
+    _feedback = '受け渡しの操作を処理できませんでした。';
+    notifyListeners();
+  }
+
+  bool submitAssistantPrompt(String text) {
+    if (_published) return false;
+    final query = text.trim();
+    if (query.isEmpty) return false;
+
+    final plan = parseAssistantPlan(query);
+    if (plan == null) {
+      _feedback = '例:「自転車で運べるかな」「分解して運びたい」';
+      notifyListeners();
+      return false;
+    }
+
+    _applyAgentPlan(plan);
+    return _rendererError == null;
+  }
+
+  void _applyAgentPlan(ParsedAssistantPlan plan) {
+    _feedback = null;
+    _outbound = null;
     _receive([
-      listingStatus(
-        items.isEmpty ? '出品する服を選んでください。' : '${items.length}点を出品案に入れました。',
+      if (_surface != null) deleteListingSurface(),
+      ...handoverProposal(
+        plan.request,
+        canDisassemble: plan.canDisassemble,
+        longestPartCm: plan.longestPartCm,
+        handoverMethod: plan.handoverMethod,
       ),
     ]);
   }
 
-  void _rejectAction() {
-    _feedback = '候補の操作を処理できませんでした。';
-    notifyListeners();
-  }
-
-  void changePrice(String text) {
-    if (_published) return;
-    final draft = _draft;
-    final match = RegExp(r'^([0-9]+)\s*円(?:にして)?[。！!]?$')
-        .firstMatch(text.trim());
-    final amount = int.tryParse(match?.group(1) ?? '');
-    if (draft == null) {
-      _feedback = '先に出品する服を選んでください。';
-    } else if (amount == null || amount < 1 || amount > 999999) {
-      _feedback = '「800円にして」のように、1〜999999円で入力してください。';
-    } else {
-      _draft = ListingDraft(draft.items, price: amount);
-      _feedback = '販売価格を$amount円に変更しました。';
-    }
-    notifyListeners();
-  }
-
-  void publish(ListingDraft reviewed) {
+  void publish(HandoverDraft reviewed) {
     if (_published || !identical(_draft, reviewed)) return;
     _published = true;
     notifyListeners();
   }
 
   void showPublishedText() {
-    if (_surface != null) _receive([listingStatus('出品済み')]);
+    final message = handoverStatus('受け渡し合意済み');
+    if (_surface != null) _receive([message], append: true);
   }
 
   void sendUnknownComponent() {
-    if (_surface != null) _receive([unknownComponent()]);
+    if (_surface == null) {
+      _rendererError = '先にアシスタントへ質問してください。';
+      notifyListeners();
+      return;
+    }
+    _receive([unknownComponent()], append: true);
   }
 
   void reset() {
@@ -136,8 +152,8 @@ class ListingController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _receive(List<Json> messages) {
-    _inbound = List.unmodifiable(messages);
+  void _receive(List<Json> messages, {bool append = false}) {
+    _inbound = List.unmodifiable([if (append) ..._inbound, ...messages]);
     _rendererError = null;
     try {
       _processor.processMessages(messages);

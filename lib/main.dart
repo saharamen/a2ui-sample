@@ -1,11 +1,12 @@
 import 'dart:convert';
 
 import 'package:a2ui_flutter/a2ui_flutter.dart';
-// a2ui_flutter 0.5.0 uses the Material widgets bundled with Flutter.
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import 'listing_agent.dart';
+import 'listing_assistant_island.dart';
 import 'listing_controller.dart';
 
 void main() => runApp(const ListingApp());
@@ -15,7 +16,7 @@ class ListingApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'こどもクローゼット',
+    title: 'ちかく譲る',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(
@@ -35,21 +36,30 @@ class ListingPage extends StatefulWidget {
 }
 
 class _ListingPageState extends State<ListingPage> {
-  final listing = ListingController();
-  final priceInput = TextEditingController();
+  late final listing = ListingController(onReview: _confirm);
+
+  void _handleIslandPrompt(String text) {
+    _dismissKeyboard();
+    listing.submitAssistantPrompt(text);
+    final message = listing.feedback;
+    if (message != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+    }
+  }
 
   @override
   void dispose() {
-    priceInput.dispose();
     listing.dispose();
     super.dispose();
   }
 
-  void _confirm(ListingDraft draft) {
+  void _confirm(HandoverDraft draft) {
     FocusScope.of(context).unfocus();
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (routeContext) => ListingReview(
+        builder: (routeContext) => HandoverReview(
           draft: draft,
           onPublish: () {
             listing.publish(draft);
@@ -60,160 +70,120 @@ class _ListingPageState extends State<ListingPage> {
     );
   }
 
-  void _submitPrice(String value) {
-    FocusScope.of(context).unfocus();
-    listing.changePrice(value);
+  void _dismissKeyboard() {
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: listing,
     builder: (context, _) {
-      final draft = listing.draft;
-      final surface = listing.surface;
+      final draft = listing.draft ?? listing.initialPreview;
       final published = listing.published;
+      final surface = listing.surface;
+      final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+      final detailsTransition = MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 180);
+      final islandReserve = !published ? 132.0 : 0.0;
       return Scaffold(
+        resizeToAvoidBottomInset: false,
         appBar: AppBar(
-          title: const Text('こどもクローゼット'),
+          title: const Text('ちかく譲る'),
           actions: [
             IconButton(
               tooltip: 'デモを最初から試す',
-              onPressed: () {
-                priceInput.clear();
-                listing.reset();
-              },
+              onPressed: listing.reset,
               icon: const Icon(Icons.restart_alt),
             ),
           ],
         ),
-        body: SafeArea(
-          top: false,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: [
-              Text(
-                'まとめ売りの出品',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Icon(
-                    published
-                        ? Icons.check_circle_outline
-                        : Icons.edit_outlined,
+        body: GestureDetector(
+          onTap: _dismissKeyboard,
+          behavior: HitTestBehavior.translucent,
+          child: SafeArea(
+            top: false,
+            child: Stack(
+              children: [
+                ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    8,
+                    16,
+                    24 + islandReserve + bottomInset,
                   ),
-                  const SizedBox(width: 8),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(published ? '公開済み（デモ）' : '下書き'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const GarmentPhotos(items: Garment.values),
-              const SizedBox(height: 20),
-              Text('出品アシスタント', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 4),
-              const Text('条件を選んで、候補を写真と見比べながら調整できます。'),
-              const SizedBox(height: 8),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
                   children: [
-                    for (final request in ListingRequest.values)
-                      OutlinedButton(
-                        onPressed: published
-                            ? null
-                            : () => listing.request(request),
-                        child: Text(request.label),
-                      ),
-                  ],
-                ),
-              ),
-              if (surface != null && !published) ...[
-                const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: A2uiSurface(
-                      key: ObjectKey(surface),
-                      surface: surface,
+                    Row(
+                      children: [
+                        Icon(
+                          published
+                              ? Icons.check_circle_outline
+                              : Icons.handshake_outlined,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(published ? '受け渡し合意済み（デモ）' : '譲渡の下書き'),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-              ],
-              if (draft != null && !published) ...[
-                const SizedBox(height: 16),
-                Text(
-                  '出品案　${draft.items.length}点・${draft.price}円',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  key: const ValueKey('price_input'),
-                  controller: priceInput,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: _submitPrice,
-                  decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    labelText: '価格の変更',
-                    hintText: '800円にして',
-                    suffixIcon: IconButton(
-                      tooltip: '価格の変更を送る',
-                      onPressed: () => _submitPrice(priceInput.text),
-                      icon: const Icon(Icons.send_outlined),
+                    const SizedBox(height: 12),
+                    TransferItemPhoto(item: draft.item),
+                    const SizedBox(height: 12),
+                    Text(
+                      draft.item.name,
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
-                  ),
-                ),
-              ],
-              if (listing.feedback case final feedback?) ...[
-                const SizedBox(height: 8),
-                Semantics(liveRegion: true, child: Text(feedback)),
-              ],
-              if (!published) ...[
-                const SizedBox(height: 12),
-                FilledButton(
-                  key: const ValueKey('review_listing'),
-                  onPressed: draft == null ? null : () => _confirm(draft),
-                  child: const Text('公開内容を確認'),
-                ),
-              ],
-              if (listing.rendererError case final error?) ...[
-                const SizedBox(height: 8),
-                Semantics(
-                  liveRegion: true,
-                  child: Text('レンダラーがメッセージを拒否しました。\n$error'),
-                ),
-              ],
-              if (surface != null) ...[
-                const SizedBox(height: 8),
-                ExpansionTile(
-                  key: const PageStorageKey('message_inspector'),
-                  title: const Text('A2UIの通信内容を見る'),
-                  childrenPadding: const EdgeInsets.all(12),
-                  children: [
-                    if (!published) ...[
-                      OutlinedButton(
-                        onPressed: listing.showPublishedText,
-                        child: const Text('アシスタント内だけ「出品済み」と表示'),
+                    const SizedBox(height: 20),
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        '受け渡し',
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      OutlinedButton(
-                        onPressed: listing.sendUnknownComponent,
-                        child: const Text('未登録の部品を送る'),
+                    ),
+                    const SizedBox(height: 8),
+                    AnimatedSize(
+                      alignment: Alignment.topCenter,
+                      duration: detailsTransition,
+                      curve: Curves.easeOut,
+                      child: !published && surface != null
+                          ? A2uiSurface(
+                              key: ObjectKey(surface),
+                              surface: surface,
+                            )
+                          : _HandoverFacts(draft: draft),
+                    ),
+                    if (listing.rendererError case final error?) ...[
+                      const SizedBox(height: 8),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text('レンダラーがメッセージを拒否しました。\n$error'),
                       ),
                     ],
-                    const Text('受信JSON'),
-                    _JsonBlock(value: listing.inbound),
-                    const SizedBox(height: 12),
-                    const Text('送信イベント'),
-                    _JsonBlock(value: listing.outbound),
+                    if (listing.inbound.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _A2uiMessageInspector(
+                        listing: listing,
+                        published: published,
+                      ),
+                    ],
                   ],
                 ),
+                if (!published)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: bottomInset + 10,
+                    child: ListingAssistantIsland(
+                      enabled: !published,
+                      onSubmit: _handleIslandPrompt,
+                      onPickExample: _handleIslandPrompt,
+                    ),
+                  ),
               ],
-            ],
+            ),
           ),
         ),
       );
@@ -221,75 +191,133 @@ class _ListingPageState extends State<ListingPage> {
   );
 }
 
-class ListingReview extends StatelessWidget {
-  const ListingReview({
+class HandoverPreview extends StatelessWidget {
+  const HandoverPreview({super.key, required this.draft});
+
+  final HandoverDraft draft;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text('取引アプリでの確認画面', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 16),
+      TransferItemPhoto(item: draft.item),
+      const SizedBox(height: 16),
+      Text(draft.item.name, style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 12),
+      _HandoverFacts(draft: draft),
+    ],
+  );
+}
+
+class _HandoverFacts extends StatelessWidget {
+  const _HandoverFacts({required this.draft});
+
+  final HandoverDraft draft;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      _FactRow(label: '分解の可否', value: draft.disassembleLabel),
+      _FactRow(label: '一番長い部材', value: draft.longestPartLabel),
+      _FactRow(label: '受け渡し方法', value: draft.handoverMethod),
+    ],
+  );
+}
+
+class _FactRow extends StatelessWidget {
+  const _FactRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 132,
+          child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+        ),
+        Expanded(child: Text(value)),
+      ],
+    ),
+  );
+}
+
+class TransferItemPhoto extends StatelessWidget {
+  const TransferItemPhoto({super.key, required this.item});
+
+  final TransferItem item;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(12),
+    child: AspectRatio(
+      aspectRatio: 4 / 3,
+      child: Image.asset(item.asset, fit: BoxFit.cover),
+    ),
+  );
+}
+
+class _A2uiMessageInspector extends StatelessWidget {
+  const _A2uiMessageInspector({required this.listing, required this.published});
+
+  final ListingController listing;
+  final bool published;
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+    key: const PageStorageKey('message_inspector'),
+    title: const Text('A2UIの通信内容を見る'),
+    childrenPadding: const EdgeInsets.all(12),
+    children: [
+      if (!published) ...[
+        OutlinedButton(
+          onPressed: listing.showPublishedText,
+          child: const Text('アシスタント内だけ「受け渡し合意済み」と表示'),
+        ),
+        OutlinedButton(
+          onPressed: listing.sendUnknownComponent,
+          child: const Text('未登録の部品を送る'),
+        ),
+      ],
+      const Text('受信JSON'),
+      _JsonBlock(value: listing.inbound),
+      const SizedBox(height: 12),
+      const Text('送信イベント'),
+      _JsonBlock(value: listing.outbound),
+    ],
+  );
+}
+
+class HandoverReview extends StatelessWidget {
+  const HandoverReview({
     super.key,
     required this.draft,
     required this.onPublish,
   });
 
-  final ListingDraft draft;
+  final HandoverDraft draft;
   final VoidCallback onPublish;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('公開内容を確認')),
+    appBar: AppBar(title: const Text('受け渡し内容を確認')),
     body: SafeArea(
       top: false,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('購入者に表示される内容', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 16),
-          GarmentPhotos(items: draft.items),
-          const SizedBox(height: 16),
-          Text(
-            '販売価格　${draft.price}円',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          HandoverPreview(draft: draft),
           const SizedBox(height: 24),
-          FilledButton(onPressed: onPublish, child: const Text('デモとして公開')),
+          FilledButton(onPressed: onPublish, child: const Text('この内容で合意（デモ）')),
         ],
       ),
     ),
-  );
-}
-
-class GarmentPhotos extends StatelessWidget {
-  const GarmentPhotos({super.key, required this.items});
-
-  final List<Garment> items;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      for (final item in items)
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 3),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: Image.asset(
-                      item.asset,
-                      fit: BoxFit.cover,
-                      excludeFromSemantics: true,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(item.name),
-                Text('${item.size}cm${item.needsNameReview ? '・記名を要確認' : ''}'),
-              ],
-            ),
-          ),
-        ),
-    ],
   );
 }
 

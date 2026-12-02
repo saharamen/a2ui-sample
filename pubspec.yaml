@@ -1,5 +1,5 @@
 name: a2ui_sample
-description: A2UI v1.0 listing assistant sample for Flutter.
+description: A2UI v1.0 nearby handover assistant sample for Flutter.
 publish_to: none
 version: 1.0.0+1
 
@@ -21,6 +21,7 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
+  vm_service: ^15.4.0
 
 flutter:
   uses-material-design: true

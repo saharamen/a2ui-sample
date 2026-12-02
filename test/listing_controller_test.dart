@@ -3,7 +3,7 @@ import 'package:a2ui_sample/listing_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Json action({
-  String name = applySelectionEvent,
+  String name = confirmHandoverEvent,
   String surfaceId = listingSurface,
   required Json context,
 }) => {
@@ -11,7 +11,12 @@ Json action({
   'action': {'name': name, 'surfaceId': surfaceId, 'context': context},
 };
 
-const hoodieOnly = {'photo_101': true, 'photo_102': false, 'photo_103': false};
+const handoverOk = {
+  'item_shelf': true,
+  'can_disassemble': true,
+  'longest_cm': 120,
+  'handover_method': '自転車後部に分解して積載（近所で受け渡し）',
+};
 
 void main() {
   late ListingController controller;
@@ -19,76 +24,70 @@ void main() {
   setUp(() => controller = ListingController());
   tearDown(() => controller.dispose());
 
-  test(
-    'validates action, updates draft, and clears it for zero selections',
-    () {
-      controller.request(ListingRequest.outerwear);
-      expect(controller.rendererError, isNull);
-      controller.handleAction(action(context: hoodieOnly));
-      expect(controller.draft?.items, [Garment.hoodie]);
-      final draft = controller.draft;
+  test('processes a bicycle prompt into a surface before confirming', () {
+    expect(controller.submitAssistantPrompt('自転車で運べるかな'), isTrue);
+    expect(controller.surface, isNotNull);
+    expect(controller.draft, isNull);
+    expect(controller.inbound, hasLength(3));
+    expect(controller.rendererError, isNull);
+    expect(controller.submitAssistantPrompt('認識できない質問'), isFalse);
+    expect(controller.feedback, contains('例:'));
+  });
 
-      final invalidActions = [
-        action(name: 'publish', context: hoodieOnly),
-        action(surfaceId: 'other', context: hoodieOnly),
-        action(context: {...hoodieOnly, 'unknown': true}),
-        action(context: {...hoodieOnly, 'photo_101': 'true'}),
-        action(context: {'photo_101': true}),
-      ];
-      for (final invalid in invalidActions) {
-        controller.handleAction(invalid);
-        expect(controller.draft, same(draft));
-        expect(controller.published, isFalse);
-      }
+  test('validates confirm action and updates draft', () {
+    controller.request(HandoverScenario.bicycle);
+    expect(controller.rendererError, isNull);
+    controller.handleAction(action(context: handoverOk));
+    expect(controller.draft?.longestPartCm, 120);
+    expect(controller.draft?.handoverMethod, handoverOk['handover_method']);
+    final draft = controller.draft;
 
-      controller.handleAction(
-        action(
-          context: {'photo_101': false, 'photo_102': false, 'photo_103': false},
-        ),
-      );
-      expect(controller.draft, isNull);
-      controller.publish(draft!);
-      expect(controller.published, isFalse);
-    },
-  );
+    controller.handleAction(action(name: 'publish', context: handoverOk));
+    expect(controller.draft, same(draft));
 
-  test('rejects unregistered components and keeps status text apart from publication', () {
-    controller.request(ListingRequest.outerwear);
-    controller.handleAction(action(context: hoodieOnly));
+    controller.handleAction(
+      action(context: {'item_shelf': true, 'can_disassemble': true}),
+    );
+    expect(controller.draft, same(draft));
+
+    controller.publish(draft!);
+    expect(controller.published, isTrue);
+  });
+
+  test('rejects unregistered components and can update status text', () {
+    controller.request(HandoverScenario.bicycle);
+    controller.handleAction(action(context: handoverOk));
     final draft = controller.draft;
     controller.sendUnknownComponent();
     expect(controller.rendererError, isNotNull);
     expect(controller.draft, same(draft));
 
     controller.showPublishedText();
-    expect(controller.inbound, [listingStatus('出品済み')]);
+    expect(controller.inbound.last, handoverStatus('受け渡し合意済み'));
     expect(controller.published, isFalse);
-    controller.changePrice('800円にして');
-    expect(controller.draft?.price, 800);
-    controller.publish(draft!);
-    expect(controller.published, isFalse);
-    controller.publish(controller.draft!);
-    expect(controller.published, isTrue);
-
     controller.reset();
     expect(controller.surface, isNull);
     expect(controller.draft, isNull);
-    expect(controller.published, isFalse);
   });
 
-  test('condition changes replace the surface and keep the current draft', () {
-    controller.request(ListingRequest.outerwear);
+  test('scenario changes replace the surface and keep draft', () {
+    controller.request(HandoverScenario.bicycle);
     final surface = controller.surface;
     expect(surface, isNotNull);
-    controller.handleAction(action(context: hoodieOnly));
+    controller.handleAction(action(context: handoverOk));
     final draft = controller.draft;
-    controller.request(ListingRequest.size110);
+    controller.request(HandoverScenario.disassembly);
     expect(controller.rendererError, isNull);
     expect(controller.surface, isNot(same(surface)));
     expect(controller.draft, same(draft));
     expect(controller.inbound, [
       deleteListingSurface(),
-      ...listingProposal(ListingRequest.size110),
+      ...handoverProposal(
+        HandoverScenario.disassembly,
+        canDisassemble: true,
+        longestPartCm: 120,
+        handoverMethod: '分解して玄関前で受け渡し',
+      ),
     ]);
   });
 }
